@@ -38,6 +38,8 @@ const useAudioAndSpeech = (isMuted: boolean) => {
     const [isSpeaking, setIsSpeaking] = useState(false);
     const [isGeminiTtsSpeaking, setIsGeminiTtsSpeaking] = useState(false);
 
+    const currentAudio = useRef<HTMLAudioElement | null>(null);
+
 
     // 客户端才初始化 AudioContext
     useEffect(() => {
@@ -56,6 +58,10 @@ const useAudioAndSpeech = (isMuted: boolean) => {
                 currentAudioSource.current.stop();
             } catch (e) { }
             currentAudioSource.current = null;
+        }
+        if (currentAudio.current) {
+            currentAudio.current.pause();
+            currentAudio.current.currentTime = 0;
         }
         setIsSpeaking(false);
     }, []);
@@ -239,7 +245,9 @@ const useAudioAndSpeech = (isMuted: boolean) => {
                     } else {
                         if (audioCache.has(text)) {
                             const cachedUrl = audioCache.get(text)!;
-                            new Audio(cachedUrl).play();
+                            currentAudio.current = new Audio(cachedUrl);
+                            await currentAudio.current.play();
+                            currentAudio.current.onended = () => setIsSpeaking(false);
                             return;
                         }
 
@@ -261,9 +269,10 @@ const useAudioAndSpeech = (isMuted: boolean) => {
                                 throw new Error('No audio returned');
                             }
                             // 自动播放
-                            const audio = new Audio(data.output.audio.url);
+                            currentAudio.current = new Audio(data.output.audio.url);
                             audioCache.set(text, data.output.audio.url);
-                            await audio.play();
+                            await currentAudio.current.play();
+                            currentAudio.current.onended = () => setIsSpeaking(false);  
                             return; // Success
                         }
                     }
