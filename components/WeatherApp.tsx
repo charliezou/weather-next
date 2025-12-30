@@ -28,12 +28,16 @@ const ANIMALS_GRID = [
 
 const MAX_RETRIES = 1;
 
+// 在前端定义一个简单的缓存对象
+const audioCache = new Map<string, string>();
+
 // --- Web Audio & TTS Logic ---
 const useAudioAndSpeech = (isMuted: boolean) => {
     const audioCtxRef = useRef<AudioContext | null>(null);
     const currentAudioSource = useRef<AudioBufferSourceNode | null>(null);
     const [isSpeaking, setIsSpeaking] = useState(false);
     const [isGeminiTtsSpeaking, setIsGeminiTtsSpeaking] = useState(false);
+
 
     // 客户端才初始化 AudioContext
     useEffect(() => {
@@ -233,6 +237,12 @@ const useAudioAndSpeech = (isMuted: boolean) => {
                         }
 
                     } else {
+                        if (audioCache.has(text)) {
+                            const cachedUrl = audioCache.get(text)!;
+                            new Audio(cachedUrl).play();
+                            return;
+                        }
+
                         const response = await fetch('/api/qwentts', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
@@ -252,6 +262,7 @@ const useAudioAndSpeech = (isMuted: boolean) => {
                             }
                             // 自动播放
                             const audio = new Audio(data.output.audio.url);
+                            audioCache.set(text, data.output.audio.url);
                             await audio.play();
                             return; // Success
                         }
@@ -299,6 +310,7 @@ const WeatherApp = () => {
         selectedAnimals: [] as string[],
         generatedStory: null as string | null,
         isGenerating: false,
+        isUseQwenStory: true,
     });
     
     const { 
@@ -329,7 +341,7 @@ const WeatherApp = () => {
 
             if (cardEffects[id]) {
                 cardEffects[id].sound();
-                setTimeout(() => speak(cardEffects[id].text), 500);
+                setTimeout(() => speak(cardEffects[id].text), 100);
             }
         };
 
@@ -340,6 +352,37 @@ const WeatherApp = () => {
         }
     }, [state.activeCard, state.isMuted, state.screen, playNoiseSound, playHighPitchSound, playCroakSound, playBuzzSound, speak, stopSpeech]);
 
+    // ✅ [新增] 监听证书页面，如果是满分，播放恭喜语音
+    useEffect(() => {
+        if (state.screen === 'certificate') {
+            const isFullScore = state.score === state.quizQuestions.length;
+
+            // 设置一个小延迟，让界面先渲染出来，体验更自然
+            const timer = setTimeout(() => {
+                {isFullScore ? speak('恭喜小朋友，你认识了所有的小动物气象员，真是个博学的小专家！') : speak('小朋友，再接再厉，继续努力！')};
+            }, 100);
+            return () => clearTimeout(timer);
+        }
+    }, [state.screen, state.score, state.quizQuestions.length, speak]);
+
+    // ✅ [新增] 监听题目切换，朗读题目内容
+    useEffect(() => {
+        // 只有在 'quiz' 界面，且当前题目处于“未回答”状态时才朗读
+        // 这样可以避免用户答题后（显示结果时）重复朗读题目
+        if (state.screen === 'quiz' && !state.quizAnswered) {
+            const currentQ = state.quizQuestions[state.currentQuestionIndex];
+            if (currentQ) {
+                // 正则表达式：匹配所有在 QUIZ_DATA 中用到的 Emoji
+                // 🐜 蚂蚁, 🕷️ 蜘蛛, 🐦 燕子, 🚁 蜻蜓, 🐸 青蛙, 🐟 小鱼, 🐢 乌龟, 🐝 蜜蜂, 🦗 知了
+                const cleanQuestion = currentQ.question.replace(/[🐜🕷️🐦🚁🐸🐟🐢🐝🦗]/g, '');
+                // 延迟 500ms 播放，等待界面动画完成，体验更流畅
+                const timer = setTimeout(() => {
+                    speak(cleanQuestion);
+                }, 100);
+                return () => clearTimeout(timer);
+            }
+        }
+    }, [state.screen, state.currentQuestionIndex, state.quizAnswered, state.quizQuestions, speak]);
 
     const updateState = useCallback((newStateOrFn: any) => {
         setState(prevState => {
@@ -421,7 +464,8 @@ const WeatherApp = () => {
         for (let i = 0; i < MAX_RETRIES; i++) {
             try {
                 // 调用后端
-                const response = await fetch('/api/story', {
+                const apiEndpoint = state.isUseQwenStory ? '/api/qwenstory' : '/api/story';
+                const response = await fetch(apiEndpoint, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ animalDetails: selectedAnimalsDetails })
@@ -444,7 +488,7 @@ const WeatherApp = () => {
                 await new Promise(resolve => setTimeout(resolve, Math.pow(2, i) * 1000));
             }
         }
-    }, [state.selectedAnimals, updateState, stopSpeech]);
+    }, [state.selectedAnimals, updateState, stopSpeech, state.isUseQwenStory]);
 
 
     // --- UI Components (Helper) ---
@@ -557,7 +601,7 @@ const WeatherApp = () => {
                    <div className="mt-6 mb-4"><div className="w-24 h-24 bg-sky-100 rounded-full mx-auto flex items-center justify-center mb-2 border-4 border-sky-300 relative"><img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=Felix&${isFullScore ? '' : 'grayscale=true'}`} alt="avatar" className="w-20 h-20" /></div><p className="text-gray-500 text-sm">{isFullScore ? '恭喜小朋友' : '再接再厉'}</p><h2 className={`text-2xl font-black ${isFullScore ? 'text-sky-600' : 'text-gray-500'} my-2`}>{isFullScore ? '荣获“小小气象员”称号' : '距离称号只差一点点'}</h2></div>
                    <p className="text-gray-600 text-sm mb-6 bg-gray-50 p-3 rounded-lg">{isFullScore ? '太厉害了！你认识了所有的小动物气象员，真是个博学的小专家！' : `你的成绩是 ${state.score}/${state.quizQuestions.length}。别灰心！重新复习一下小动物的知识，再来挑战一次吧！`}</p>
                    <div className="flex justify-center space-x-2 mb-6"><span className="text-3xl animate-bounce" style={{ animationDelay: '0s' }}>🐜</span><span className="text-3xl animate-bounce" style={{ animationDelay: '0.2s' }}>🐟</span><span className="text-3xl animate-bounce" style={{ animationDelay: '0.4s' }}>🦗</span></div>
-                   <button onClick={handleGoHome} className={`${isFullScore ? 'bg-sky-500 hover:bg-sky-600' : 'bg-orange-400 hover:bg-orange-500'} text-white font-bold py-2 px-6 rounded-full flex items-center gap-2 mx-auto text-sm`}><Home className="w-4 h-4" /> 返回主页</button>
+                   <button onClick={handleGoHome} className={`${isFullScore ? 'bg-sky-500 hover:bg-sky-600' : 'bg-orange-400 hover:bg-orange-500'} text-white font-bold py-2 px-6 rounded-full flex items-center gap-2 mx-auto text-sm`}><Home className="w-4 h-4" /> 返回主页</button>                   
                 </div>
             </div>
         );
@@ -569,7 +613,7 @@ const WeatherApp = () => {
             <div className="relative z-10 flex flex-col h-full pt-0 pb-6 px-0">
                 <h2 className="text-lg font-bold text-center text-sky-700 mb-4 bg-yellow-100 inline-block py-2 px-4 rounded-full mx-auto border border-yellow-300 flex items-center gap-2"><span className="text-xl">✨</span> 气象故事生成器</h2>
                 <p className='text-sm text-gray-500 text-center mb-4'>选择 <b>1到3种</b> 小动物，让AI为你创作一个专属故事！</p>
-                <div id="animal-selection-grid" className="flex-none grid grid-cols-3 gap-2 p-2 bg-white rounded-xl shadow-inner mb-4 max-h-48 overflow-y-auto">
+                <div id="animal-selection-grid" className="flex-none grid grid-cols-3 gap-2 p-2 bg-white rounded-xl shadow-inner mb-4 max-h-56 overflow-y-auto">
                     {ANIMALS_GRID.map(item => {
                         const isSelected = state.selectedAnimals.includes(item.id);
                         const isDisabled = maxSelected && !isSelected;
