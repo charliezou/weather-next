@@ -182,121 +182,116 @@ const useAudioAndSpeech = (isMuted: boolean) => {
         stopSpeech(); 
         setIsSpeaking(true);
 
-        try {
-            // [修改点] 调用我们自己的 API Route，而不是直接调用 Google
-            const payload = { text };
+        
+        // [修改点] 调用我们自己的 API Route，而不是直接调用 Google
+        const payload = { text };
 
-            for (let i = 0; i < MAX_RETRIES; i++) {
-                try {
-                    if (isGeminiTtsSpeaking) {
-                        const response = await fetch('/api/tts', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify(payload)
-                        });
+        for (let i = 0; i < MAX_RETRIES; i++) {
+            try {
+                if (isGeminiTtsSpeaking) {
+                    const response = await fetch('/api/tts', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
 
-                        if (!response.ok) {
-                            const err = await response.json();
-                            console.error(`TTS API request failed: ${response.status} - ${err.error}`);
-                            
-                        } else {
+                    if (!response.ok) {
+                        const err = await response.json();
+                        console.error(`TTS API request failed: ${response.status} - ${err.error}`);
                         
-                            
-                            const result = await response.json();
-                            const base64Data = result.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-
-                            if (base64Data) {
-                                const binaryString = window.atob(base64Data);
-                                const len = binaryString.length;
-                                const bytes = new Uint8Array(len);
-                                for (let j = 0; j < len; j++) {
-                                    bytes[j] = binaryString.charCodeAt(j);
-                                }
-                                
-                                const int16Data = new Int16Array(bytes.buffer);
-                                const float32Data = new Float32Array(int16Data.length);
-                                for (let j = 0; j < int16Data.length; j++) {
-                                    float32Data[j] = int16Data[j] / 32768.0;
-                                }
-
-                                if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
-                                    await audioCtxRef.current.resume();
-                                }
-
-                                if(!audioCtxRef.current) return;
-
-                                const buffer = audioCtxRef.current.createBuffer(1, float32Data.length, 24000);
-                                buffer.copyToChannel(float32Data, 0);
-
-                                const source = audioCtxRef.current.createBufferSource();
-                                source.buffer = buffer;
-                                source.connect(audioCtxRef.current.destination);
-                                
-                                source.onended = () => setIsSpeaking(false);
-                                
-                                currentAudioSource.current = source;
-                                source.start();
-                                return; // Success
-                            } else {
-                                throw new Error('No audio data received');
-                            }
-                        }
-
                     } else {
-                        if (audioCache.has(text)) {
-                            const cachedUrl = audioCache.get(text)!;
-                            currentAudio.current = new Audio(cachedUrl);
-                            await currentAudio.current.play();
-                            currentAudio.current.onended = () => setIsSpeaking(false);
-                            return;
-                        }
-
-                        const response = await fetch('/api/qwentts', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ text })
-                        });
+                    
                         
+                        const result = await response.json();
+                        const base64Data = result.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
 
-                        if (!response.ok) {
-                            const err = await response.json();
-                            console.error(`TTS API request failed: ${response.status} - ${err.error}`);
-                            
-                        }   else {
-                            const data = await response.json();
-
-                            if (!data.output?.audio) {
-                                throw new Error('No audio returned');
+                        if (base64Data) {
+                            const binaryString = window.atob(base64Data);
+                            const len = binaryString.length;
+                            const bytes = new Uint8Array(len);
+                            for (let j = 0; j < len; j++) {
+                                bytes[j] = binaryString.charCodeAt(j);
                             }
-                            // 自动播放
-                            currentAudio.current = new Audio(data.output.audio.url);
-                            audioCache.set(text, data.output.audio.url);
-                            await currentAudio.current.play();
-                            currentAudio.current.onended = () => setIsSpeaking(false);  
+                            
+                            const int16Data = new Int16Array(bytes.buffer);
+                            const float32Data = new Float32Array(int16Data.length);
+                            for (let j = 0; j < int16Data.length; j++) {
+                                float32Data[j] = int16Data[j] / 32768.0;
+                            }
+
+                            if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+                                await audioCtxRef.current.resume();
+                            }
+
+                            if(!audioCtxRef.current) return;
+
+                            const buffer = audioCtxRef.current.createBuffer(1, float32Data.length, 24000);
+                            buffer.copyToChannel(float32Data, 0);
+
+                            const source = audioCtxRef.current.createBufferSource();
+                            source.buffer = buffer;
+                            source.connect(audioCtxRef.current.destination);
+                            
+                            source.onended = () => setIsSpeaking(false);
+                            
+                            currentAudioSource.current = source;
+                            source.start();
                             return; // Success
+                        } else {
+                            throw new Error('No audio data received');
                         }
                     }
-                    
-                } catch (innerError) {
-                    console.error(`TTS attempt ${i + 1} failed:`, innerError);
-                }
-                if (i === MAX_RETRIES - 1) throw innerError; 
-                await new Promise(resolve => setTimeout(resolve, Math.pow(2, i) * 1000));
-            }
 
-        } catch (error) {
-            console.warn("Retries failed, falling back to browser TTS:", error);
-            if ('speechSynthesis' in window) {
-                const utterance = new SpeechSynthesisUtterance(text);
-                utterance.lang = 'zh-CN';
-                utterance.rate = 1;
-                utterance.pitch = 1.2;
-                utterance.onend = () => setIsSpeaking(false);
-                window.speechSynthesis.speak(utterance);
-            } else {
-                setIsSpeaking(false);
+                } else {
+                    if (audioCache.has(text)) {
+                        const cachedUrl = audioCache.get(text)!;
+                        currentAudio.current = new Audio(cachedUrl);
+                        await currentAudio.current.play();
+                        currentAudio.current.onended = () => setIsSpeaking(false);
+                        return;
+                    }
+
+                    const response = await fetch('/api/qwentts', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ text })
+                    });
+                    
+
+                    if (!response.ok) {
+                        const err = await response.json();
+                        console.error(`TTS API request failed: ${response.status} - ${err.error}`);
+                        
+                    }   else {
+                        const data = await response.json();
+
+                        if (!data.output?.audio) {
+                            throw new Error('No audio returned');
+                        }
+                        // 自动播放
+                        currentAudio.current = new Audio(data.output.audio.url);
+                        audioCache.set(text, data.output.audio.url);
+                        await currentAudio.current.play();
+                        currentAudio.current.onended = () => setIsSpeaking(false);  
+                        return; // Success
+                    }
+                }
             }
+            catch (error) {
+                console.error(`TTS attempt ${i + 1} failed:`, error);
+            }
+        } 
+        if ('speechSynthesis' in window) {
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = 'zh-CN';
+            utterance.rate = 1;
+            utterance.pitch = 1.2;
+            utterance.onend = () => setIsSpeaking(false);
+            window.speechSynthesis.speak(utterance);
+        } else {
+            setIsSpeaking(false);
         }
+        
     }, [isMuted, stopSpeech, setIsGeminiTtsSpeaking]);
 
     return { 
